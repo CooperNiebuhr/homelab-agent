@@ -1,0 +1,21 @@
+services:
+  daemon:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: homelab-agent-daemon
+    restart: unless-stopped
+    environment:
+      OLLAMA_BASE_URL: http://ollama:11434
+      OLLAMA_MODEL: qwen2.5:7b-instruct
+      AGENT_DB_PATH: /data/agent.db
+    volumes:
+      - ./data:/data
+    ports:
+      - "127.0.0.1:6123:6123"   # host-local only
+    networks:
+      - agent_net
+
+networks:
+  agent_net:
+    external: true
