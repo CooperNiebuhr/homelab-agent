@@ -1,5 +1,6 @@
 from __future__ import annotations
 import os
+import json
 import httpx
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434")
@@ -34,7 +35,7 @@ async def ollama_chat(messages: list[dict], *, stream: bool = False):
                     # Ollama streams JSON per line
                     # Example: {"message":{"role":"assistant","content":"..."}, "done":false}
                     try:
-                        obj = httpx.Response(200, content=line).json()
+                        obj = json.loads(line)
                     except Exception:
                         continue
                     msg = (obj.get("message") or {}).get("content") or ""
