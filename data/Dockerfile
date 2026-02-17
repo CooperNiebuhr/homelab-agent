@@ -1,7 +1,6 @@
 FROM python:3.13-slim
 
 WORKDIR /app
-COPY pyproject.toml /app/
 # If you have a lockfile, copy it too (uv.lock / poetry.lock)
 # COPY uv.lock /app/
 
