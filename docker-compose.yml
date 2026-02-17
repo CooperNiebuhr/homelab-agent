@@ -19,3 +19,4 @@ services:
 networks:
   agent_net:
     external: true
+
