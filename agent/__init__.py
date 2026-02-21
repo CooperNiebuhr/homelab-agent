@@ -1,4 +1,4 @@
-from agent.tool_schemas import (
+from agent.tools.schemas import (
     ComposeLogsArgs,
     ComposeStackArgs,
     JournalLogsArgs,

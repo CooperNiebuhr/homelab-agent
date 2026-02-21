@@ -2,6 +2,9 @@ from __future__ import annotations
 import os
 import json
 import httpx
+import json
+from typing import Any, Optional
+
 
 OLLAMA_BASE_URL = os.getenv("OLLAMA_BASE_URL", "http://ollama:11434")
 OLLAMA_MODEL = os.getenv("OLLAMA_MODEL", "qwen2.5:7b-instruct")
@@ -47,3 +50,26 @@ async def ollama_chat(messages: list[dict], *, stream: bool = False):
             await client.aclose()
 
     return gen()
+
+
+def parse_tool_proposal(text: str) -> Optional[dict[str, Any]]:
+    if not text:
+        return None
+
+    s = text.strip()
+
+    if not (s.startswith("{") and s.endswith("}")):
+        return None
+
+    try:
+        obj = json.loads(s)
+    except Exception:
+        return None
+
+    if not isinstance(obj, dict):
+        return None
+
+    if "tool_name" in obj and "args" in obj:
+        return obj
+
+    return None

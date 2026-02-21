@@ -65,7 +65,7 @@ def _validate_sane_unit_name(value: str) -> str:
 
 def _resolve_and_validate_under_allowed_bases(p: Path, allowed_bases: list[Path]) -> Path:
     """
-    Enforce that stack_path is under /srv/compose or /srv.
+    Enforce that stack_path is under /srv/compose or ALLOWED_BASE_PATHS.
 
     Notes:
     - We resolve to a real path (resolving symlinks) to avoid path traversal.
@@ -99,7 +99,7 @@ def _resolve_and_validate_under_allowed_bases(p: Path, allowed_bases: list[Path]
 class DockerLogsArgs(ToolArgs):
     """
     docker_logs(service: str, lines: int=200)
-    lines bounded: 1..500
+    lines bounded: 1-500
     """
     service: str
     lines: int = Field(default=200, ge=1, le=500)
@@ -113,7 +113,7 @@ class DockerLogsArgs(ToolArgs):
 class JournalctlUnitArgs(ToolArgs):
     """
     journalctl_unit(unit: str, lines: int=200)
-    lines bounded: 1..500
+    lines bounded: 1-500
     """
     unit: str
     lines: int = Field(default=200, ge=1, le=500)
@@ -127,13 +127,13 @@ class JournalctlUnitArgs(ToolArgs):
 class DockerComposePsArgs(ToolArgs):
     """
     docker_compose_ps(stack_path: str)
-    stack_path must be under /srv/compose or /srv
+    stack_path must be under ALLOWED_BASE_PATHS (e.g. /srv/compose) 
     """
     # Keep as Path for nicer downstream usage; accept strings too.
     stack_path: Path
 
     # Restrict base paths here (can be overridden in subclasses/tests if needed).
-    ALLOWED_BASE_PATHS: ClassVar[list[Path]] = [Path("/srv/compose"), Path("/srv")]
+    ALLOWED_BASE_PATHS: ClassVar[list[Path]] = [Path("/srv/compose")]
 
     @field_validator("stack_path")
     @classmethod
