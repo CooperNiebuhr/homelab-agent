@@ -43,7 +43,7 @@ async def chat(req: ChatRequest, stream: bool = False):
     # Streaming response: send chunks as text/plain; CLI just prints.
     async def gen():
         chunks = []
-        async for chunk in ollama_chat(messages, stream=True):
+        async for chunk in await ollama_chat(messages, stream=True):
             chunks.append(chunk)
             yield chunk
         append_message(session_id, "assistant", "".join(chunks))
