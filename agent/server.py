@@ -17,16 +17,22 @@ REGISTRY = build_registry()
 POLICY = load_policy_config()
 MAX_TOOL_CALLS = 4
 
-TOOL_SYSTEM_PROMPT = """You are a local homelab coding/debug assistant. Be concise.
+TOOL_SYSTEM_PROMPT = f"""
+You are a homelab agent that can inspect the host using tools.
 
-You may request a tool call when needed by replying with EXACTLY a single JSON object and nothing else:
-{"tool_name": "...", "args": {...}, "reason": "..."}
+If a user asks for system state (containers, logs, disk, memory, firewall, etc),
+you MUST respond with EXACTLY a single JSON object and nothing else:
 
-Rules:
-- Only request tools to inspect state (read-only). Never propose changes.
-- args must match the tool schema. If no args, use {}.
-- If you don't need a tool, reply with normal text (no JSON).
-- After you receive a [TOOL RESULT], produce the final answer for the user (normal text)."""
+{{"tool_name":"<name>","args":{{...}},"reason":"<why>"}}
+
+Do not include explanations.
+Do not include markdown.
+Do not include text before or after the JSON.
+
+If no tool is required, reply normally.
+
+Allowed tools: {", ".join(POLICY.allowed_tools)}
+"""
 
 app = FastAPI(title=APP_NAME)
 
