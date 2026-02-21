@@ -1,0 +1,9 @@
+**/__pychace__/
+*.pyc
+*.egg-info/
+venv/
+.env
+dist/
+build/
+*.egg
+RULES.md

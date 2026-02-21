@@ -1,0 +1,6 @@
+{
+  "allowed_tools": ["read_file", "list_dir", "grep", "docker_ps", "docker_logs", "docker_inspect"],
+  "default_timeout_s": 30,
+  "max_output_bytes": 65536,
+  "max_tool_calls_per_request": 8
+}
