@@ -60,3 +60,9 @@ def chat(stream: bool = True):
             r.raise_for_status()
             console.print("\nAssistant")
             console.print(r.json()["response"])
+
+def main():
+    app()
+
+if __name__ == "__main__":
+    main()
