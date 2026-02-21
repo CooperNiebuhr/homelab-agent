@@ -11,5 +11,8 @@ dependencies = [
   "rich>=13.7",
 ]
 
+[tool.setuptools]
+packages = ["agent", "cli"]
+
 [project.scripts]
 hl = "cli.main:app"
