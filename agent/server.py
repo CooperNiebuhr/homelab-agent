@@ -1,15 +1,18 @@
 from __future__ import annotations
 import os
 import uuid
+from typing import Any
 from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
+import httpx
 
 from agent.session import append_message, get_messages
 from agent.llm import ollama_chat
 from agent.llm import ollama_chat, parse_tool_proposal
 from agent.tools.builtins import build_registry
 from agent.tools.runner import run_command
+from agent.tools.schemas import ToolResult
 from agent.config import load_policy_config
 
 APP_NAME = "homelab-agent-daemon"
@@ -23,7 +26,8 @@ TOOL_ALIASES: dict[str, str] = {
     "docker.compose.ps": "docker_compose_ps",
     "journalctl.unit": "journalctl_unit",
 }
-
+_TOOLBELT_SOCK = "/run/homelab-toolbelt.sock"
+_TOOLBELT_BASE_URL = "http://toolbelt"  # dummy hostname; required by httpx
 
 def build_tool_system_prompt(allowed_tools: list[str]) -> str:
     allowlist = "\n".join([f"  - {t}" for t in sorted(allowed_tools)])
@@ -80,6 +84,20 @@ def canonicalize_tool_name(name: str) -> str:
     if lowered in TOOL_ALIASES:
         return TOOL_ALIASES[lowered]
     return lowered.replace(".", "_")
+
+async def run_toolbelt(tool_name: str, args: dict[str, Any], timeout_s: float) -> ToolResult:
+    transport = httpx.AsyncHTTPTransport(uds=_TOOLBELT_SOCK)
+
+    async with httpx.AsyncClient(
+        transport=transport,
+        base_url=_TOOLBELT_BASE_URL,
+        timeout=timeout_s,
+    ) as client:
+        resp = await client.post("/run", json={"tool_name": tool_name, "args": args})
+        resp.raise_for_status()
+
+        # Toolbelt returns ToolResult JSON
+        return ToolResult.model_validate(resp.json())
 
 @app.get("/ping")
 def ping():
@@ -146,13 +164,12 @@ async def chat(req: ChatRequest, stream: bool = False):
                     response="Failed to construct tool command.",
                 )
 
-            # Execute safely
-            timeout_s = int(spec.timeout_override or POLICY.default_timeout_s)
-            result = run_command(
-                cmd,
-                timeout_s=timeout_s,
-                max_output_bytes=POLICY.max_output_bytes,
-            )
+            # Execute via host toolbelt (daemon stays unprivileged / container-local)
+            timeout_s = float(spec.timeout_override or POLICY.default_timeout_s)
+
+            # We still build cmd above to keep the daemon’s registry validation meaningful,
+            # but we do NOT execute cmd here.
+            result = await run_toolbelt(tool_name, args_json, timeout_s=timeout_s)
 
             tool_calls_used += 1
 
