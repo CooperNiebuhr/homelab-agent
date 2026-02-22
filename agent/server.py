@@ -16,23 +16,44 @@ APP_NAME = "homelab-agent-daemon"
 REGISTRY = build_registry()
 POLICY = load_policy_config()
 MAX_TOOL_CALLS = 4
+TOOL_ALIASES: dict[str, str] = {
+    # common “dot” variants
+    "docker.ps": "docker_ps",
+    "docker.logs": "docker_logs",
+    "docker.compose.ps": "docker_compose_ps",
+    "journalctl.unit": "journalctl_unit",
+}
 
-TOOL_SYSTEM_PROMPT = f"""
+
+def build_tool_system_prompt(allowed_tools: list[str]) -> str:
+    allowlist = "\n".join([f"  - {t}" for t in sorted(allowed_tools)])
+    # Keep examples JSON-only, no prose around them.
+    return f"""
 You are a homelab agent that can inspect the host using tools.
 
 If a user asks for system state (containers, logs, disk, memory, firewall, etc),
-you MUST respond with EXACTLY a single JSON object and nothing else:
+you MUST respond with EXACTLY a single JSON object and nothing else.
 
-{{"tool_name":"<name>","args":{{...}},"reason":"<why>"}}
+Tool Call Contract (IMPORTANT)
+- Propose at most ONE tool call at at time.
+- Output MUST be a single JSON object only (no prose, no markdown, no code fences).
+- tool_name MUST be EXACTLY one of these (underscores only; never use dots):
+{allowlist}
 
-Do not include explanations.
-Do not include markdown.
-Do not include text before or after the JSON.
+Schema:
+{{
+  "tool_name": "one_of_the_allowlisted_names",
+  "args": {{ ... }},
+  "reason": "short reason"
+}}
 
-If no tool is required, reply normally.
+Examples:
+{{"tool_name":"docker_ps","args":{{}},"reason":"Need to see which containers are running."}}
+{{"tool_name":"docker_logs","args":{{"service":"traefik","lines":200}},"reason":"Need recent Traefik logs."}}
+{{"tool_name":"journalctl_unit","args":{{"unit":"docker.service","lines":200}},"reason":"Need recent Docker daemon logs."}}
 
-Allowed tools: {", ".join(POLICY.allowed_tools)}
-"""
+If no tool is required, reply normally in plain text.
+""".strip()
 
 app = FastAPI(title=APP_NAME)
 
@@ -43,6 +64,22 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     session_id: str
     response: str
+
+def canonicalize_tool_name(name: str) -> str:
+    """
+    Normalize tool names to reduce LLM formatting drift.
+    - trim
+    - lower
+    - '.' -> '_'
+    - apply explicit alias map
+    """
+    raw = (name or "").strip()
+    if not raw:
+        return ""
+    lowered = raw.lower()
+    if lowered in TOOL_ALIASES:
+        return TOOL_ALIASES[lowered]
+    return lowered.replace(".", "_")
 
 @app.get("/ping")
 def ping():
@@ -56,7 +93,7 @@ async def chat(req: ChatRequest, stream: bool = False):
     append_message(session_id, "user", req.message)
 
     # Build context (simple: last N messages). Add a tight system prompt.
-    messages = [{"role": "system", "content": TOOL_SYSTEM_PROMPT}]
+    messages = [{"role": "system", "content": build_tool_system_prompt(POLICY.allowed_tools)}]
     messages += get_messages(session_id, limit=30)
 
     if not stream:
@@ -79,7 +116,8 @@ async def chat(req: ChatRequest, stream: bool = False):
                     response="Tool call limit reached for this request.",
                 )
 
-            tool_name = (proposal.get("tool_name") or "").strip()
+            tool_name_raw = (proposal.get("tool_name") or "")
+            tool_name = canonicalize_tool_name(tool_name_raw)
             args_json = proposal.get("args") or {}
             reason = (proposal.get("reason") or "").strip()
 

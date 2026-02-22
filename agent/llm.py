@@ -58,11 +58,21 @@ def parse_tool_proposal(text: str) -> Optional[dict[str, Any]]:
 
     s = text.strip()
 
-    if not (s.startswith("{") and s.endswith("}")):
+    # Strip markdown fences if present
+    if s.startswith("```"):
+        # remove leading ```json or ``` and trailing ```
+        s = s.strip("`").strip()
+        # best-effort: keep only between first { and last }
+        # (handles cases like ```json\n{...}\n```)
+    start = s.find("{")
+    end = s.rfind("}")
+    if start == -1 or end == -1 or end <= start:
         return None
 
+    candidate = s[start : end + 1]
+
     try:
-        obj = json.loads(s)
+        obj = json.loads(candidate)
     except Exception:
         return None
 
