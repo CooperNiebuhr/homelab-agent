@@ -1,7 +1,13 @@
 # toolbelt/server.py
 from __future__ import annotations
 
+import os
+import json
+import uuid
+from datetime import datetime, timezone
+from pathlib import Path
 from typing import Any
+import fcntl
 
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
@@ -18,8 +24,26 @@ APP_NAME = "homelab-toolbelt"
 
 POLICY = load_policy_config(Path("/srv/repos/homelab-agent/configs/policy.json"))
 REGISTRY = build_registry()
+TOOLBELT_LOG_PATH = Path(os.getenv("TOOLBELT_LOG_PATH", "/var/log/homelab-toolbelt/toolruns.jsonl"))
+TOOLBELT_LOG_MAX_STDIO = int(os.getenv("TOOLBELT_LOG_MAX_STDIO", "200000"))  # 200KB per field
 
 app = FastAPI(title=APP_NAME)
+
+
+def _clip(s: str, n: int) -> str:
+    s = s or ""
+    return s if len(s) <= n else (s[:n] + f"\n...[truncated {len(s)-n} chars]")
+
+def _append_jsonl(path: Path, obj: dict[str, Any]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    line = json.dumps(obj, ensure_ascii=False)
+    # Use a simple file lock so concurrent requests don't interleave lines.
+    with path.open("a", encoding="utf-8") as f:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX)
+        f.write(line + "\n")
+        f.flush()
+        os.fsync(f.fileno())
+        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
 
 
 class RunRequest(BaseModel):
@@ -76,18 +100,33 @@ def run(req: RunRequest) -> ToolResult:
     timeout_s = int(spec.timeout_override or POLICY.default_timeout_s)
     result = run_command(cmd, timeout_s=timeout_s, max_output_bytes=POLICY.max_output_bytes)
 
-    # 6) return standardized ToolResult JSON
-    import logging
-    import json
-    logger = logging.getLogger("toolbelt.audit")
-    logger.info("tool_run %s", json.dumps({
-        "tool_name": tool_name,
-        "args": validated_args,
+    # 6) log the execution (normalized + truncated) for auditing/debugging
+    run_id = str(uuid.uuid4())
+    ts = datetime.now(timezone.utc).isoformat()
+
+    event = {
+        "run_id": run_id,
+        "ts": ts,
+        # This is the JSON as received (what the LLM/daemon sent)
+        "llm_json": {
+            "tool_name": req.tool_name,
+            "args": req.args,
+        },
+        # Toolbelt-internal normalization/validation
+        "canonical_tool_name": tool_name,
+        "validated_args": validated_args,
+        "cmd": cmd,
+        # Execution result
         "result": {
-            "stdout": result.stdout,
-            "stderr": result.stderr,
             "exit_code": result.exit_code,
-            "truncated": result.truncated
-        }
-    }, ensure_ascii=False))
+            "truncated": result.truncated,
+            "stdout": _clip(result.stdout, TOOLBELT_LOG_MAX_STDIO),
+            "stderr": _clip(result.stderr, TOOLBELT_LOG_MAX_STDIO),
+        },
+    }
+
+    _append_jsonl(TOOLBELT_LOG_PATH, event)
+
+        
+    # 7) return standardized ToolResult JSON
     return result
