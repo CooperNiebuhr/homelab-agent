@@ -77,4 +77,17 @@ def run(req: RunRequest) -> ToolResult:
     result = run_command(cmd, timeout_s=timeout_s, max_output_bytes=POLICY.max_output_bytes)
 
     # 6) return standardized ToolResult JSON
+    import logging
+    import json
+    logger = logging.getLogger("toolbelt.audit")
+    logger.info("tool_run %s", json.dumps({
+        "tool_name": tool_name,
+        "args": validated_args,
+        "result": {
+            "stdout": result.stdout,
+            "stderr": result.stderr,
+            "exit_code": result.exit_code,
+            "truncated": result.truncated
+        }
+    }, ensure_ascii=False))
     return result
