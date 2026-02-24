@@ -5,6 +5,8 @@ from typing import Any
 
 from fastapi import FastAPI
 from pydantic import BaseModel, ConfigDict, Field
+from pathlib import Path
+from agent.config import load_policy_config
 
 from agent.config import load_policy_config
 from agent.tools.builtins import build_registry
@@ -14,7 +16,7 @@ from agent.tools.schemas import ToolResult
 
 APP_NAME = "homelab-toolbelt"
 
-POLICY = load_policy_config()
+POLICY = load_policy_config(Path("/srv/repos/homelab-agent/configs/policy.json"))
 REGISTRY = build_registry()
 
 app = FastAPI(title=APP_NAME)
