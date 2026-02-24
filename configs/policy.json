@@ -1,5 +1,20 @@
 {
-  "allowed_tools": ["read_file", "list_dir", "grep", "docker_ps", "docker_logs", "docker_inspect"],
+  "allowed_tools": [
+    "read_file",
+    "list_dir",
+    "grep",
+    "docker_ps",
+    "docker_logs",
+    "docker_inspect",
+    "docker_compose_ps",
+    "journalctl_unit",
+    "sys_uptime",
+    "sys_disk",
+    "sys_mem",
+    "net_listen_ports",
+    "fw_ufw_status",
+    "sec_fail2ban_summary"
+  ],
   "default_timeout_s": 30,
   "max_output_bytes": 65536,
   "max_tool_calls_per_request": 8

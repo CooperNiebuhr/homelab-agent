@@ -156,13 +156,15 @@ class NoArgs(ToolArgs):
 
 ToolName = Literal[
     "docker_logs",
-    "journalctl_unit",
     "docker_compose_ps",
-    # examples of no-arg tools you likely have / will add:
     "docker_ps",
+    "journalctl_unit",
     "sys_uptime",
     "sys_disk",
     "sys_mem",
+    "net_listen_ports",
+    "fw_ufw_status",
+    "sec_fail2ban_summary",
 ]
 
 class ToolCall(BaseModel):
