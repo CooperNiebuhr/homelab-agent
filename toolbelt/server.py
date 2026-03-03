@@ -114,7 +114,11 @@ def run(req: RunRequest) -> ToolResult:
         },
         # Toolbelt-internal normalization/validation
         "canonical_tool_name": tool_name,
-        "validated_args": validated_args,
+        "validated_args": (
+            validated_args.model_dump()
+            if hasattr(validated_args, "model_dump")
+            else validated_args
+        ),
         "cmd": cmd,
         # Execution result
         "result": {
@@ -125,7 +129,12 @@ def run(req: RunRequest) -> ToolResult:
         },
     }
 
-    _append_jsonl(TOOLBELT_LOG_PATH, event)
+    try:
+        _append_jsonl(TOOLBELT_LOG_PATH, event)
+    except Exception as e:
+        # Don't fail the tool execution because audit logging failed.
+        # Keep this minimal to avoid recursion/serialization issues.
+        print(f"[toolbelt] audit log write failed: {type(e).__name__}: {e}")
 
         
     # 7) return standardized ToolResult JSON
