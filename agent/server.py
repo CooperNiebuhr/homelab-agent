@@ -12,21 +12,13 @@ from agent.session import append_message, get_messages
 from agent.llm import ollama_chat
 from agent.llm import ollama_chat, parse_tool_proposal
 from agent.tools.builtins import build_registry
-from agent.tools.runner import run_command
 from agent.tools.schemas import ToolResult
+from agent.tools.naming import canonicalize_tool_name
 from agent.config import load_policy_config
 
 APP_NAME = "homelab-agent-daemon"
 REGISTRY = build_registry()
 POLICY = load_policy_config()
-MAX_TOOL_CALLS = 4
-TOOL_ALIASES: dict[str, str] = {
-    # common “dot” variants
-    "docker.ps": "docker_ps",
-    "docker.logs": "docker_logs",
-    "docker.compose.ps": "docker_compose_ps",
-    "journalctl.unit": "journalctl_unit",
-}
 _TOOLBELT_SOCK = "/run/homelab-toolbelt.sock"
 _TOOLBELT_BASE_URL = "http://toolbelt"  # dummy hostname; required by httpx
 
@@ -69,22 +61,6 @@ class ChatRequest(BaseModel):
 class ChatResponse(BaseModel):
     session_id: str
     response: str
-
-def canonicalize_tool_name(name: str) -> str:
-    """
-    Normalize tool names to reduce LLM formatting drift.
-    - trim
-    - lower
-    - '.' -> '_'
-    - apply explicit alias map
-    """
-    raw = (name or "").strip()
-    if not raw:
-        return ""
-    lowered = raw.lower()
-    if lowered in TOOL_ALIASES:
-        return TOOL_ALIASES[lowered]
-    return lowered.replace(".", "_")
 
 async def run_toolbelt(tool_name: str, args: dict[str, Any], timeout_s: float) -> ToolResult:
     transport = httpx.AsyncHTTPTransport(uds=_TOOLBELT_SOCK)
@@ -132,7 +108,7 @@ async def chat(req: ChatRequest, stream: bool = False):
                 return ChatResponse(session_id=session_id, response=assistant_text)
 
             # Tool requested
-            if tool_calls_used >= MAX_TOOL_CALLS:
+            if tool_calls_used >= POLICY.max_tool_calls_per_request:
                 return ChatResponse(
                     session_id=session_id,
                     response="Tool call limit reached for this request.",
@@ -197,21 +173,101 @@ async def chat(req: ChatRequest, stream: bool = False):
 
             # Loop once more to produce final answer
 
-    # Streaming response: send chunks as text/plain; CLI just prints.
+    # Streaming response: agentic tool loop, then stream the final LLM answer.
     async def gen():
-        # lifecycle: LLM start
+        nonlocal messages
+        tool_calls_used = 0
+
+        # Tool-calling iterations: non-streaming so we can parse proposals.
+        while True:
+            yield event("llm_start")
+
+            assistant_text = await ollama_chat(messages, stream=False)
+            proposal = parse_tool_proposal(assistant_text)
+
+            # No tool proposed → break out and stream the final answer.
+            if not proposal:
+                break
+
+            tool_name_raw = (proposal.get("tool_name") or "")
+            tool_name = canonicalize_tool_name(tool_name_raw)
+            args_json = proposal.get("args") or {}
+            reason = (proposal.get("reason") or "").strip()
+
+            yield event("tool_proposed", tool_name=tool_name, args=args_json, reason=reason)
+
+            # Tool call limit check
+            if tool_calls_used >= POLICY.max_tool_calls_per_request:
+                yield event("tool_rejected", tool_name=tool_name, reason="Tool call limit reached.")
+                # Surface limit as the final answer.
+                final = "Tool call limit reached for this request."
+                append_message(session_id, "assistant", final)
+                yield event("assistant_done", text=final)
+                return
+
+            # Policy allowlist check
+            if tool_name not in POLICY.allowed_tools:
+                yield event("tool_rejected", tool_name=tool_name, reason="Not in policy allowlist.")
+                final = f"Tool '{tool_name}' is not allowed by policy."
+                append_message(session_id, "assistant", final)
+                yield event("assistant_done", text=final)
+                return
+
+            # Schema validation
+            try:
+                spec, _ = REGISTRY.validate_args(tool_name, args_json)
+            except Exception as exc:
+                yield event("tool_rejected", tool_name=tool_name, reason=str(exc))
+                final = "Invalid tool name or arguments."
+                append_message(session_id, "assistant", final)
+                yield event("assistant_done", text=final)
+                return
+
+            yield event("tool_validated", tool_name=tool_name)
+
+            # Execute via toolbelt
+            timeout_s = float(spec.timeout_override or POLICY.default_timeout_s)
+            yield event("tool_exec_start", tool_name=tool_name)
+
+            try:
+                result = await run_toolbelt(tool_name, args_json, timeout_s=timeout_s)
+            except Exception as exc:
+                yield event("error", message=f"Toolbelt error: {exc}")
+                return
+
+            tool_calls_used += 1
+            yield event(
+                "tool_exec_result",
+                tool_name=tool_name,
+                exit_code=result.exit_code,
+                truncated=result.truncated,
+            )
+
+            # Feed result back into context and loop
+            tool_feedback = (
+                f"[TOOL RESULT]\n"
+                f"name: {tool_name}\n"
+                f"reason: {reason}\n"
+                f"exit_code: {result.exit_code}\n"
+                f"truncated: {result.truncated}\n\n"
+                f"stdout:\n{result.stdout}\n\n"
+                f"stderr:\n{result.stderr}\n"
+            )
+            append_message(session_id, "assistant", assistant_text)
+            append_message(session_id, "system", tool_feedback)
+
+            messages = [{"role": "system", "content": "You are a local homelab coding/debug assistant. Be concise. Ask for logs/commands when needed."}]
+            messages += get_messages(session_id, limit=30)
+
+        # Stream the final (non-tool) answer.
         yield event("llm_start")
-
-        chunks = []
-
+        chunks: list[str] = []
         async for chunk in await ollama_chat(messages, stream=True):
             chunks.append(chunk)
             yield event("assistant_chunk", text=chunk)
 
         final = "".join(chunks)
-
         append_message(session_id, "assistant", final)
-
         yield event("assistant_done", text=final)
 
     return StreamingResponse(gen(), media_type="application/x-ndjson")
