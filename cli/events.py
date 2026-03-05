@@ -10,5 +10,6 @@ class AgentEvent(str, Enum):
     TOOL_REJECTED = "tool_rejected"
     TOOL_EXEC_START = "tool_exec_start"
     TOOL_EXEC_RESULT = "tool_exec_result"
+    TOOL_OUTPUT = "tool_output"
     ASSISTANT_TEXT = "assistant_text"
     ERROR = "error"

@@ -86,6 +86,15 @@ def chat(stream: bool = True):
                         else:
                             renderer.fail(f"{tool_name} exit={exit_code}{suffix}")
 
+                    elif evt == "tool_output":
+                        renderer.clear_state()
+                        stdout = data.get("stdout", "")
+                        stderr = data.get("stderr", "")
+                        if stdout:
+                            print(stdout, end="", flush=True)
+                        if stderr:
+                            print(stderr, end="", flush=True)
+
                     elif evt == "assistant_chunk":
                         renderer.clear_state()
                         print(data.get("text", ""), end="", flush=True)

@@ -243,7 +243,10 @@ async def chat(req: ChatRequest, stream: bool = False):
                 truncated=result.truncated,
             )
 
-            # Feed result back into context and loop
+            # Stream raw tool output directly — skip LLM summarization.
+            yield event("tool_output", stdout=result.stdout, stderr=result.stderr)
+
+            # Persist to session history so future turns have context.
             tool_feedback = (
                 f"[TOOL RESULT]\n"
                 f"name: {tool_name}\n"
@@ -256,8 +259,8 @@ async def chat(req: ChatRequest, stream: bool = False):
             append_message(session_id, "assistant", assistant_text)
             append_message(session_id, "system", tool_feedback)
 
-            messages = [{"role": "system", "content": "You are a local homelab coding/debug assistant. Be concise. Ask for logs/commands when needed."}]
-            messages += get_messages(session_id, limit=30)
+            yield event("assistant_done", text="")
+            return
 
         # Stream the final (non-tool) answer.
         yield event("llm_start")
