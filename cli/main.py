@@ -1,4 +1,5 @@
 from __future__ import annotations
+import json
 import os
 import uuid
 import typer
@@ -47,10 +48,22 @@ def chat(stream: bool = True):
             ) as r:
                 r.raise_for_status()
                 console.print("\nAssistant")
-                for chunk in r.iter_text():
-                    if chunk:
-                        console.print(chunk, end="")
-                console.print()
+                for line in r.iter_lines():
+                    if not line:
+                        continue
+
+                    data = json.loads(line)
+
+                    evt = data.get("event")
+
+                    if evt == "llm_start":
+                        console.print("[dim]LLM generating...[/dim]")
+
+                    elif evt == "assistant_chunk":
+                        console.print(data.get("text", ""), end="")
+
+                    elif evt == "assistant_done":
+                        console.print()
         else:
             r = httpx.post(
                 f"{DAEMON_URL}/chat",

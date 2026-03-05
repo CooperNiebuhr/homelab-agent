@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, Field
 import httpx
+import json
 
 from agent.session import append_message, get_messages
 from agent.llm import ollama_chat
@@ -98,6 +99,9 @@ async def run_toolbelt(tool_name: str, args: dict[str, Any], timeout_s: float) -
 
         # Toolbelt returns ToolResult JSON
         return ToolResult.model_validate(resp.json())
+    
+def event(evt: str, **data):
+    return json.dumps({"event": evt, **data}) + "\n"
 
 @app.get("/ping")
 def ping():
@@ -195,10 +199,19 @@ async def chat(req: ChatRequest, stream: bool = False):
 
     # Streaming response: send chunks as text/plain; CLI just prints.
     async def gen():
+        # lifecycle: LLM start
+        yield event("llm_start")
+
         chunks = []
+
         async for chunk in await ollama_chat(messages, stream=True):
             chunks.append(chunk)
-            yield chunk
-        append_message(session_id, "assistant", "".join(chunks))
+            yield event("assistant_chunk", text=chunk)
 
-    return StreamingResponse(gen(), media_type="text/plain")
+        final = "".join(chunks)
+
+        append_message(session_id, "assistant", final)
+
+        yield event("assistant_done", text=final)
+
+    return StreamingResponse(gen(), media_type="application/x-ndjson")
