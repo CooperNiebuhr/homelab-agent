@@ -259,8 +259,10 @@ async def chat(req: ChatRequest, stream: bool = False):
             append_message(session_id, "assistant", assistant_text)
             append_message(session_id, "system", tool_feedback)
 
-            yield event("assistant_done", text="")
-            return
+            # Rebuild context with tool result and loop again
+            # (LLM will see the result and either propose another tool or answer)
+            messages = [{"role": "system", "content": build_tool_system_prompt(POLICY.allowed_tools)}]
+            messages += get_messages(session_id, limit=30)
 
         # Stream the final (non-tool) answer.
         yield event("llm_start")
