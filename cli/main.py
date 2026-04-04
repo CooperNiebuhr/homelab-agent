@@ -1,13 +1,15 @@
 from __future__ import annotations
+import json
 import os
 import uuid
 import typer
 import httpx
-from rich.console import Console
 from rich.prompt import Prompt
 
+from cli.render import LifecycleRenderer
+
 app = typer.Typer(add_completion=False)
-console = Console()
+renderer = LifecycleRenderer()
 
 DAEMON_URL = os.getenv("HL_DAEMON_URL", "http://127.0.0.1:6123")
 
@@ -26,12 +28,12 @@ def _load_session_id() -> str:
 def ping():
     r = httpx.get(f"{DAEMON_URL}/ping", timeout=5.0)
     r.raise_for_status()
-    console.print(r.json())
+    renderer.ok(str(r.json()))
 
 @app.command()
 def chat(stream: bool = True):
     sid = _load_session_id()
-    console.print(f"[dim]daemon={DAEMON_URL} session={sid}[/dim]")
+    renderer.panel("Session", {"daemon": DAEMON_URL, "session": sid}, border_style="dim")
 
     while True:
         msg = Prompt.ask("\nYou").strip()
@@ -46,11 +48,63 @@ def chat(stream: bool = True):
                 timeout=None,
             ) as r:
                 r.raise_for_status()
-                console.print("\nAssistant")
-                for chunk in r.iter_text():
-                    if chunk:
-                        console.print(chunk, end="")
-                console.print()
+                for line in r.iter_lines():
+                    if not line:
+                        continue
+
+                    data = json.loads(line)
+                    evt = data.get("event")
+
+                    if evt == "llm_start":
+                        renderer.set_state("LLM generating...")
+
+                    elif evt == "tool_proposed":
+                        tool_name = data.get("tool_name", "")
+                        renderer.set_state(f"Tool: {tool_name}")
+                        renderer.panel(
+                            "Tool Proposed",
+                            {"tool": tool_name, "args": data.get("args"), "reason": data.get("reason")},
+                        )
+
+                    elif evt == "tool_validated":
+                        renderer.ok(f"{data.get('tool_name')} validated")
+
+                    elif evt == "tool_rejected":
+                        renderer.clear_state()
+                        renderer.fail(f"{data.get('tool_name')} rejected: {data.get('reason')}")
+
+                    elif evt == "tool_exec_start":
+                        renderer.set_state(f"Running {data.get('tool_name')}...")
+
+                    elif evt == "tool_exec_result":
+                        exit_code = data.get("exit_code", 0)
+                        tool_name = data.get("tool_name", "")
+                        truncated = data.get("truncated", False)
+                        suffix = " (truncated)" if truncated else ""
+                        if exit_code == 0:
+                            renderer.ok(f"{tool_name} exit={exit_code}{suffix}")
+                        else:
+                            renderer.fail(f"{tool_name} exit={exit_code}{suffix}")
+
+                    elif evt == "tool_output":
+                        renderer.clear_state()
+                        stdout = data.get("stdout", "")
+                        stderr = data.get("stderr", "")
+                        if stdout:
+                            print(stdout, end="", flush=True)
+                        if stderr:
+                            print(stderr, end="", flush=True)
+
+                    elif evt == "assistant_chunk":
+                        renderer.clear_state()
+                        print(data.get("text", ""), end="", flush=True)
+
+                    elif evt == "assistant_done":
+                        renderer.clear_state()
+
+                    elif evt == "error":
+                        renderer.clear_state()
+                        renderer.fail(data.get("message", "Unknown error"))
         else:
             r = httpx.post(
                 f"{DAEMON_URL}/chat",
@@ -58,8 +112,7 @@ def chat(stream: bool = True):
                 timeout=None,
             )
             r.raise_for_status()
-            console.print("\nAssistant")
-            console.print(r.json()["response"])
+            renderer.assistant_text(r.json()["response"])
 
 def main():
     app()

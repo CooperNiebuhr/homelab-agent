@@ -15,6 +15,7 @@ RUN pip install -U pip \
 # Copy your code
 COPY agent/ /app/agent/
 COPY cli/ /app/cli/
+COPY configs/ /app/configs/
 
 # Make imports work without installing as a package
 ENV PYTHONPATH=/app
